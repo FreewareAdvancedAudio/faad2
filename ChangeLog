@@ -1,15 +1,21 @@
-Unreleased
-	[ Tom Briden ]
-	* Fix NeAACDecAudioSpecificConfig where plain char is unsigned, such as ARM
-	  Linux: it took every AAC-LC config for SBR, so it returned the wrong
-	  frequency index and did not flag implicit SBR.
+2.12.1 (2026-12-24):
+	[ Akhil Mittra ]
+	* Allow the Bazel build to run as root, as OSS-Fuzz does.
 
 	[ Nils Schimmelmann ]
-	* Follow an AudioSpecificConfig that says the stream has no SBR, as FFmpeg
-	  writes for AAC-LC: at or below 24 kHz the rate was doubled and the output
-	  upsampled, where FAAD2 2.11.3 kept the core rate.
-	* Report the sampling frequency index of the SBR rate in
+	* Update the bundled FAAC to 3.1.2, which fixes a stack and heap overflow
+	  on crafted files, new in 2.12.0. Builds against an installed FAAC need
+	  3.1.2 for the fix (GHSA-f8hp-7p4r-63r4, found by OSS-Fuzz, thanks Akhil
+	  Mittra and Venkateswara Reddy Challa).
+	* Keep the core rate when an ASC says the stream has no SBR, as FFmpeg
+	  writes for AAC-LC and as FAAD2 2.11.3 did, instead of doubling it at or
+	  below 24 kHz.
+	* Return the sampling frequency index of the SBR rate from
 	  NeAACDecAudioSpecificConfig when SBR is signalled, as FAAD2 2.11.3 did.
+
+	[ Tom Briden ]
+	* Fix NeAACDecAudioSpecificConfig where plain char is unsigned, such as ARM
+	  Linux: it took every AAC-LC config for SBR.
 
 2.12.0 (2026-11-18):
 	[ Nils Schimmelmann ]
