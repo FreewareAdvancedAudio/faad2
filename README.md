@@ -72,6 +72,8 @@ with an AudioSpecificConfig (ASC).
 
 - Not supported: MAIN, LTP, SSR, LD and error-resilient profiles, DRM, LATM, ADIF,
   fixed-point decoding, and raw AAC without an ASC.
+- An ASC that signals downsampled SBR (the same rate for the core and SBR) is refused;
+  FAAD2 2.11.3 accepted it.
 - `NeAACDecInitDRM` is exported by every build, including `libfaad_drm.so.2`, but always
   fails.
 - `useOldADTSFormat` is ignored, and `defObjectType` and `defSampleRate` do not
@@ -105,7 +107,7 @@ with an AudioSpecificConfig (ASC).
 
 | Area | Shim behaviour |
 |---|---|
-| AAC-LC without SBR data at or below 24 kHz | Upsampled to twice the rate, as FAAD2 did when it assumed implicit SBR, and reported as `NO_SBR_UPSAMPLED`. libfaar does the resampling, so the samples differ from FAAD2's QMF upsampling, but the output lags by 962 samples per channel, as FAAD2's did. `dontUpSampleImplicitSBR` turns this off. A stream that carries SBR data is returned as before |
+| AAC-LC without SBR data at or below 24 kHz | Upsampled to twice the rate, as FAAD2 did when it assumed implicit SBR, and reported as `NO_SBR_UPSAMPLED`. libfaar does the resampling, so the samples differ from FAAD2's QMF upsampling, but the output lags by 962 samples per channel, as FAAD2's did. `dontUpSampleImplicitSBR` turns this off, and a raw stream whose ASC says there is no SBR, as FFmpeg writes, keeps its rate, as in FAAD2 2.11.3. A stream that carries SBR data is returned as before |
 | Implicit SBR with an AAC-LC core above 24 kHz (HE-AAC without signalling, for example a 48 kHz core) | The core rate, as FAAD2 returned by default (`SBR_DOWNSAMPLED`), by decimating libfaad3's full-rate output with libfaar. libfaar's 2:1 filter needs 147 input frames of lookahead, so the output is 73 samples later than FAAD2's. Once aligned, the signal matches FAAD2 to about 24 dB. Streams at or below 24 kHz, the usual HE-AAC, are unaffected. `dontUpSampleImplicitSBR` returns the full SBR rate for ADTS streams; raw streams are decimated either way, as in FAAD2 |
 | Sampling-rate change in the middle of an ADTS stream | FAAD2 configured itself from the first header and failed every frame written for the other rate, with errors that depend on the bits (32 was the usual one). The shim returns error 32 and no samples for those frames and decodes the others |
 | 7.1 in an ADTS stream | `channel_position` lists all eight positions; FAAD2 filled in only two. Initialization reports the legacy channel configuration value (two for ADTS, seven for raw/MP4), while decoded frames report eight channels |

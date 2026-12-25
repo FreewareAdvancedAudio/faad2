@@ -306,6 +306,55 @@ static int implicit_sbr(const faad_stream_info *info)
     return info->object_type == FAAD_OBJ_LC && info->sample_rate > 0 && info->sample_rate <= 24000;
 }
 
+typedef struct { const uint8_t *buf; unsigned long bits, pos; } asc_bits;
+
+static unsigned asc_get(asc_bits *b, unsigned n)
+{
+    unsigned v = 0;
+    while (n--) {
+        v = v << 1 | (b->pos < b->bits ? b->buf[b->pos >> 3] >> (7 - (b->pos & 7)) & 1u : 0u);
+        b->pos++;
+    }
+    return v;
+}
+
+/* An ASC can say that the stream has no SBR, as FFmpeg's encoder does. FAAD2
+ * then assumed none, but libfaad3 reports it like an ASC without signalling. */
+static int asc_denies_sbr(const uint8_t *buf, unsigned long size)
+{
+    asc_bits b = { buf, size * 8, 0 };
+    unsigned channels;
+
+    if (asc_get(&b, 5) != LC)
+        return 0;
+    if (asc_get(&b, 4) == 15)
+        asc_get(&b, 24);
+    channels = asc_get(&b, 4);
+    asc_get(&b, 1);             /* frameLengthFlag */
+    if (asc_get(&b, 1))
+        asc_get(&b, 14);        /* coreCoderDelay */
+    asc_get(&b, 1);             /* extensionFlag, always 0 for AAC-LC */
+    if (!channels) {
+        unsigned n;             /* program_config_element() */
+        asc_get(&b, 10);
+        n = asc_get(&b, 4);     /* front */
+        n += asc_get(&b, 4);    /* side */
+        n += asc_get(&b, 4);    /* back */
+        n *= 5;
+        n += 4 * asc_get(&b, 2);    /* LFE */
+        n += 4 * asc_get(&b, 3);    /* associated data */
+        n += 5 * asc_get(&b, 4);    /* coupling channels */
+        if (asc_get(&b, 1)) asc_get(&b, 4);
+        if (asc_get(&b, 1)) asc_get(&b, 4);
+        if (asc_get(&b, 1)) asc_get(&b, 3);
+        b.pos += n;
+        b.pos = (b.pos + 7) & ~7ul;
+        n = asc_get(&b, 8);     /* comment */
+        b.pos += n * 8;
+    }
+    return b.pos + 17 <= b.bits && asc_get(&b, 11) == 0x2b7 && asc_get(&b, 5) == HE_AAC && !asc_get(&b, 1);
+}
+
 static int wants_upsample(const shim_t *s, const faad_stream_info *info)
 {
     return !s->cfg.dontUpSampleImplicitSBR && implicit_sbr(info);
@@ -487,9 +536,11 @@ char NeAACDecInit2(NeAACDecHandle h, unsigned char *pBuffer, unsigned long size,
 {
     shim_t *s = h;
     faad_stream_info info = { .struct_size = sizeof(info) };
+    int no_sbr;
 
     if (!s || !pBuffer || size < 2 || !samplerate || !channels)
         return -1;
+    no_sbr = asc_denies_sbr(pBuffer, size);
 
     free(s->asc);
     s->asc = malloc(size);
@@ -508,17 +559,17 @@ char NeAACDecInit2(NeAACDecHandle h, unsigned char *pBuffer, unsigned long size,
     *samplerate = info.sample_rate;
     /* An ASC without SBR signalling at or below 24 kHz is treated as implicit
      * SBR: FAAD2 reported and returned the doubled rate. */
-    s->upsample = wants_upsample(s, &info);
+    s->upsample = !no_sbr && wants_upsample(s, &info);
     /* Without SBR signalling above 24 kHz, FAAD2 parsed downSampledSBR from the
      * ASC and returned the core rate whether or not dontUpSampleImplicitSBR was
      * set. Frames that turn out to carry SBR data are converted to float for the
      * decimation, so that streams without it keep their native output. */
-    s->downsample = info.object_type == FAAD_OBJ_LC && info.sample_rate > 24000;
+    s->downsample = !no_sbr && info.object_type == FAAD_OBJ_LC && info.sample_rate > 24000;
     if (s->upsample && shim_reopen(s) != 0)
         return -1;
     /* FAAD2 doubled the rate it reported even when dontUpSampleImplicitSBR kept
      * the frames at the core rate. */
-    if (implicit_sbr(&info))
+    if (!no_sbr && implicit_sbr(&info))
         *samplerate *= 2;
     /* FAAD2 reported the channels of the core, which is mono for PS streams;
      * the frames then carry two. */
@@ -598,7 +649,7 @@ char NeAACDecAudioSpecificConfig(unsigned char *pBuffer, unsigned long size,
         asc->objectTypeIndex = (unsigned char)((first == 5 || first == 29) ? LC :
                                hev2 ? HE_AAC : info.object_type);
         /* Plain char is unsigned on ARM Linux, so the field cannot be tested for -1. */
-        sbr = info.object_type != FAAD_OBJ_LC ? 1 : -1;
+        sbr = info.object_type != FAAD_OBJ_LC ? 1 : asc_denies_sbr(pBuffer, size) ? 0 : -1;
         asc->sbr_present_flag = (char)sbr;
         asc->ps_present_flag = hev2 ? 1 : -1;
     }
@@ -610,13 +661,11 @@ char NeAACDecAudioSpecificConfig(unsigned char *pBuffer, unsigned long size,
     if (asc->channelsConfiguration == 1)
         asc->channelsConfiguration = 2;
     asc->frameLengthFlag = (info.frame_samples % 960) == 0 && (info.frame_samples % 1024) != 0;
-    {
-        unsigned long core = sbr > 0 ? info.sample_rate / 2 : info.sample_rate;
-        for (i = 0; i < 12; i++)
-            if (sr_table[i] == core)
-                break;
-        asc->samplingFrequencyIndex = (unsigned char)(i < 12 ? i : 15);
-    }
+    /* The index of the SBR rate where the ASC signals SBR, not of the core's. */
+    for (i = 0; i < 12; i++)
+        if (sr_table[i] == info.sample_rate)
+            break;
+    asc->samplingFrequencyIndex = (unsigned char)(i < 12 ? i : 15);
     /* Without SBR signalling FAAD2 assumed implicit SBR: upsampled output at or
      * below 24 kHz, and SBR at the core rate above it. */
     if (sbr < 0) {

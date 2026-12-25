@@ -1,3 +1,16 @@
+Unreleased
+	[ Tom Briden ]
+	* Fix NeAACDecAudioSpecificConfig where plain char is unsigned, such as ARM
+	  Linux: it took every AAC-LC config for SBR, so it returned the wrong
+	  frequency index and did not flag implicit SBR.
+
+	[ Nils Schimmelmann ]
+	* Follow an AudioSpecificConfig that says the stream has no SBR, as FFmpeg
+	  writes for AAC-LC: at or below 24 kHz the rate was doubled and the output
+	  upsampled, where FAAD2 2.11.3 kept the core rate.
+	* Report the sampling frequency index of the SBR rate in
+	  NeAACDecAudioSpecificConfig when SBR is signalled, as FAAD2 2.11.3 did.
+
 2.12.0 (2026-11-18):
 	[ Nils Schimmelmann ]
 	* Build against FAAC 3.0 (libfaad3 and libfaar from the external/faac

@@ -396,6 +396,43 @@ static void hygiene_test(const Input *in)
     NeAACDecClose(NULL);
 }
 
+/* What FAAD2 2.11.3 reported for ASCs that signal SBR or its absence. */
+static void asc_signalling_test(void)
+{
+    static const struct {
+        unsigned char asc[16];
+        unsigned size, object, sfi, rate, init_rate;
+        int sbr, force_up, down;
+    } cases[] = {
+        {{0x13,0x90}, 2, 2, 7, 44100, 44100, -1, 1, 0},                       /* 22.05 kHz, unsignalled */
+        {{0x13,0x90,0x56,0xe5,0x00}, 5, 2, 7, 22050, 22050, 0, 0, 0},         /* 22.05 kHz, no SBR (FFmpeg) */
+        {{0x11,0x90,0x56,0xe5,0x00}, 5, 2, 3, 48000, 48000, 0, 0, 0},         /* 48 kHz, no SBR (FFmpeg) */
+        {{0x13,0x80,0x05,0xc4,0x00,0x00,0x20,0x00,0x56,0xe5,0x00}, 11, 2, 7, 22050, 22050, 0, 0, 0}, /* PCE, no SBR */
+        {{0x2b,0x11,0x88,0x00}, 4, 2, 3, 48000, 48000, 1, 0, 0},              /* 24 kHz core, explicit SBR */
+        {{0x13,0x10,0x56,0xe5,0x98}, 5, 5, 3, 48000, 48000, 1, 0, 0},         /* 24 kHz core, SBR extension */
+    };
+    size_t i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        unsigned char asc[16], ch = 0;
+        unsigned long sr = 0;
+        mp4AudioSpecificConfig info;
+        NeAACDecHandle h = NeAACDecOpen();
+        frame_index = i;
+        memcpy(asc, cases[i].asc, sizeof(asc));
+        EQ((signed char)NeAACDecAudioSpecificConfig(asc, cases[i].size, &info), 0);
+        EQ(info.objectTypeIndex, cases[i].object);
+        EQ(info.samplingFrequencyIndex, cases[i].sfi);
+        EQ(info.samplingFrequency, cases[i].rate);
+        EQ((signed char)info.sbr_present_flag, cases[i].sbr);
+        EQ(info.forceUpSampling, cases[i].force_up);
+        EQ(info.downSampledSBR, cases[i].down);
+        CHECK(h != NULL);
+        EQ((signed char)NeAACDecInit2(h, asc, cases[i].size, &sr, &ch), 0);
+        EQ(sr, cases[i].init_rate); EQ(ch, 2);
+        NeAACDecClose(h);
+    }
+}
+
 static void corrupt_test(const Input *in)
 {
     NeAACDecHandle h;
@@ -886,6 +923,7 @@ int main(int argc, char **argv)
     context = "seek"; seek_test(&inputs[0]);
     context = "Decode2"; decode2_test(&inputs[0]);
     context = "API hygiene"; hygiene_test(&inputs[0]);
+    context = "ASC signalling"; asc_signalling_test();
     context = "corrupt input"; corrupt_test(&inputs[0]);
     context = "resync and config"; resync_and_config_test(&inputs[0]);
     context = "mid-stream downmix"; downmix_midstream_test(&inputs[1]);
