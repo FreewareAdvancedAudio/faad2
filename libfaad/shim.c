@@ -576,6 +576,7 @@ char NeAACDecAudioSpecificConfig(unsigned char *pBuffer, unsigned long size,
     faad_decoder *d = NULL;
     faad_stream_info info = { .struct_size = sizeof(info) };
     unsigned i;
+    int sbr;
 
     if (!pBuffer || size < 2 || !asc)
         return -1;
@@ -596,7 +597,9 @@ char NeAACDecAudioSpecificConfig(unsigned char *pBuffer, unsigned long size,
         int hev2 = info.object_type == FAAD_OBJ_HE_AAC_V2;
         asc->objectTypeIndex = (unsigned char)((first == 5 || first == 29) ? LC :
                                hev2 ? HE_AAC : info.object_type);
-        asc->sbr_present_flag = info.object_type != FAAD_OBJ_LC ? 1 : -1;
+        /* Plain char is unsigned on ARM Linux, so the field cannot be tested for -1. */
+        sbr = info.object_type != FAAD_OBJ_LC ? 1 : -1;
+        asc->sbr_present_flag = (char)sbr;
         asc->ps_present_flag = hev2 ? 1 : -1;
     }
     asc->samplingFrequency = info.sample_rate;
@@ -608,7 +611,7 @@ char NeAACDecAudioSpecificConfig(unsigned char *pBuffer, unsigned long size,
         asc->channelsConfiguration = 2;
     asc->frameLengthFlag = (info.frame_samples % 960) == 0 && (info.frame_samples % 1024) != 0;
     {
-        unsigned long core = asc->sbr_present_flag > 0 ? info.sample_rate / 2 : info.sample_rate;
+        unsigned long core = sbr > 0 ? info.sample_rate / 2 : info.sample_rate;
         for (i = 0; i < 12; i++)
             if (sr_table[i] == core)
                 break;
@@ -616,7 +619,7 @@ char NeAACDecAudioSpecificConfig(unsigned char *pBuffer, unsigned long size,
     }
     /* Without SBR signalling FAAD2 assumed implicit SBR: upsampled output at or
      * below 24 kHz, and SBR at the core rate above it. */
-    if (asc->sbr_present_flag < 0) {
+    if (sbr < 0) {
         if (implicit_sbr(&info)) {
             asc->samplingFrequency *= 2;
             asc->forceUpSampling = 1;

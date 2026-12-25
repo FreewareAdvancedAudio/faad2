@@ -120,8 +120,8 @@ static void compat_run(const unsigned char *d, size_t sz, int kind, int seek, in
     co_line(o, text);
     snprintf(text, sizeof text, "asc ot %u sfi %u sf %lu cc %u sbr %d ps %d fl %u fus %d dss %d",
              a.objectTypeIndex, a.samplingFrequencyIndex, (unsigned long)a.samplingFrequency,
-             a.channelsConfiguration, a.sbr_present_flag, a.ps_present_flag, a.frameLengthFlag,
-             a.forceUpSampling, a.downSampledSBR);
+             a.channelsConfiguration, (signed char)a.sbr_present_flag, (signed char)a.ps_present_flag,
+             a.frameLengthFlag, a.forceUpSampling, a.downSampledSBR);
     co_line(o, text);
     for (pass = 0; pass < (seek ? 2 : 1); pass++) {
         if (pass == 1) { NeAACDecPostSeekReset(h, seek == 2 ? -1 : 0); co_line(o, "seek"); o->ref_n = 0; }
